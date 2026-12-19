@@ -40,4 +40,4 @@ For the Google Cloud-backed agents (`agent_02`, `agent_03`, and `agent_05`), ADC
 
 ### Credential safety
 
-Never put API keys or service-account private keys in source control. The local `.env` files are ignored, but [`agent_03/sa-key.json`](./agent_03/sa-key.json) is currently tracked. If it is a real service-account key, treat it as exposed: revoke/rotate it and remove it from repository history. Do not copy its contents into documentation or logs.
+Never put API keys or service-account private keys in source control. The local `.env` files and `agent_03/sa-key.json` are ignored by Git.
