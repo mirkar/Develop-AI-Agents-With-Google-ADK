@@ -221,3 +221,7 @@ __marimo__/
 .adk/
 session.db
 *.session.json
+
+# Visual Studio Code workspace and settings
+.vscode/
+agents.code-workspace
