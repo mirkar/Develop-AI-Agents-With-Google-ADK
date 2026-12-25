@@ -2,6 +2,12 @@
 
 This project contains six small Google ADK agents. They share the same assistant description and instruction; the differences are their model/provider integrations and authentication configuration.
 
+## Deployment
+
+From the `agent_01` directory, run `uv run powershell -File .\deployment.ps1` in PowerShell or `uv run sh ./deployment.sh` in a Unix shell. Both scripts deploy the current directory and use the project's Agent Platform SDK dependency. After a successful deployment, both scripts save the deployed resource ID as `RESOURCE_ID` in `agent_01/.env`.
+
+To update that existing deployment, run `uv run powershell -File .\update-deployment.ps1` in PowerShell or `uv run sh ./updated-deployment.sh` in a Unix shell from `agent_01`. Both update scripts read the numeric `RESOURCE_ID` from the same `.env` file and pass it as `--agent_engine_id`; they fail if the ID is missing, duplicated, or invalid.
+
 ## Agent differences
 
 | Agent | Model and integration | Main distinction |
