@@ -8,6 +8,8 @@ From the `agent_01` directory, run `uv run powershell -File .\deployment.ps1` in
 
 To update that existing deployment, run `uv run powershell -File .\update-deployment.ps1` in PowerShell or `uv run sh ./updated-deployment.sh` in a Unix shell from `agent_01`. Both update scripts read the numeric `RESOURCE_ID` from the same `.env` file and pass it as `--agent_engine_id`; they fail if the ID is missing, duplicated, or invalid.
 
+For `agent_02`, run the same commands from its directory using `deployment.ps1` or `deployment.sh` to deploy, and `update-deployment.ps1` or `updated-deployment.sh` to update. These scripts use `GOOGLE_CLOUD_PROJECT` from `agent_02/.env`, deploy to `us-west1`, and save or read `RESOURCE_ID` in that same file. Set a valid project ID and make sure Google Cloud ADC is available before running them.
+
 ## Agent differences
 
 | Agent | Model and integration | Main distinction |
