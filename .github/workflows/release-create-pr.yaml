@@ -1,0 +1,263 @@
+name: "📬 Release - Create Pull Request"
+run-name: "${{ format('Release - Create Pull Request{0}{1}', inputs.dry_run && ': Preview - ' || '', inputs.release_as && format(' enforced version {0}', inputs.release_as) || ' version auto bumped') }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_as:
+        description: 'Optional explicit version bump: major, minor, patch, or exact version like 1.2.3'
+        required: false
+        type: string
+      dry_run:
+        description: 'Preview only without pushing branch or opening PR'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: release-pr-main
+  cancel-in-progress: false
+
+jobs:
+  create-release-pr:
+    name: "📬 Create Release PR"
+    runs-on: ubuntu-latest
+
+    steps:
+
+      # - name: "Setup Node.js"
+      #   uses: actions/setup-node@v5
+      #   with:
+      #     node-version: "24.x"    
+
+      - name: "🔢 Validate release_as input"
+        run: |
+          RELEASE_AS="${{ inputs.release_as }}"
+
+          # Allow empty input. When provided, accept semantic bump keywords or exact x.y.z.
+          if [ -n "$RELEASE_AS" ] && ! [[ "$RELEASE_AS" =~ ^(major|minor|patch|[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error title=Invalid release_as input::Expected one of major, minor, patch, or an exact version like 1.2.3. Received: '$RELEASE_AS'"
+            exit 1
+          fi
+    
+      - name: "📥 Checkout main"
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+
+      - name: "⚙️ Configure Git"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: "🏷️ Sync main and tags"
+        run: |
+          git fetch origin main --tags
+          git checkout main
+          git reset --hard origin/main
+
+      - name: "❌ Fail if latest commit is already tagged"
+        run: |
+          # This check prevents creating a release PR when the latest commit on main is already tagged as release, 
+          # which means that there is no new commit in main branch to release.
+          # The command checks if your current commit (HEAD) has a tag directly attached to it.
+          if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
+            echo "::error title=❌ No new commits in main to release::The latest commit in main branch is already tagged as release. Please create a new commit in main branch using PR before running this workflow."
+            exit 1
+          fi
+
+      - name: "❌ Fail if another open release PR already exists"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COUNT=$(gh pr list \
+            --base main \
+            --state open \
+            --label release \
+            --json number \
+            --jq 'length')
+
+          if [ "$COUNT" -gt 0 ]; then
+            echo "::error title=❌ Existing release PR detected::There is already an open release PR targeting main."
+            echo "Close or merge the existing release PR before creating a new one."
+            gh pr list --base main --state open --label release
+            exit 1
+          fi
+
+      # - name: Install uv
+      #   uses: astral-sh/setup-uv@v3
+      #   with:
+      #     # Pin uv so lockfile resolution/marker output stays deterministic across runs
+      #     version: "0.11.x" #"0.11.x"
+      #   # Installs uv if not already present, with caching enabled by default
+
+# Test Run commit-and-tag-version
+      - name: "🔢 Run commit-and-tag-version"
+        id: bump
+        run: |
+          ISSUE_URL_FORMAT="https://github.com/${{ github.repository }}/pull/{{id}}"
+          # RELEASE_COMMIT_MESSAGE="chore(release): {{currentTag}} [skip ci]"
+          RELEASE_COMMIT_MESSAGE="chore(release): v{{currentTag}}"
+          npm install -g commit-and-tag-version@12.x
+          if [ -n "${{ inputs.release_as }}" ]; then
+            npx commit-and-tag-version  --packageFiles ./pyproject.toml  --bumpFiles ./pyproject.toml --release-as "${{ inputs.release_as }}" --skip.tag --issue-url-format "$ISSUE_URL_FORMAT" --releaseCommitMessageFormat "$RELEASE_COMMIT_MESSAGE"
+          else
+            npx commit-and-tag-version --packageFiles ./pyproject.toml  --bumpFiles ./pyproject.toml --skip.tag --issue-url-format "$ISSUE_URL_FORMAT" --releaseCommitMessageFormat "$RELEASE_COMMIT_MESSAGE"
+          fi
+
+          VERSION=$(awk -F'"' '/^version = / {print $2; exit}' ./pyproject.toml)
+          if [ -z "$VERSION" ]; then
+            echo "::error title=Version not found::Could not read 'version' from pyproject.toml"
+            exit 1
+          fi
+          
+          BRANCH="release/v$VERSION"
+          TITLE=$(git --no-pager log -1 --pretty=format:'%s')
+          # echo -e "\033[1;32mPlanned release version: $VERSION\033[0m"
+          # echo -e "\033[1;32mPlanned release branch: $BRANCH\033[0m"
+          # echo -e "\033[1;32mPlanned release PR title: $TITLE\033[0m"
+
+          # echo "Latest commit subject on current branch (HEAD):"
+          # git --no-pager log -1 --pretty=format:'%s'
+
+          {
+            echo "version=$VERSION"
+            echo "branch=$BRANCH"
+            echo "title=$TITLE"
+          } >> "$GITHUB_OUTPUT"
+
+      # - name: Debug Show Changelog Diff
+      #   run: |
+      #     echo -e "\033[1;33mGenerated CHANGELOG.md diff:\033[0m"
+      #     git --no-pager diff --color=always HEAD~1 HEAD -- ./CHANGELOG.md
+
+      # - name: Debug Show generated changes
+      #   run: |
+      #     echo -e "\033[1;33mpyproject.toml content:\033[0m"
+      #     cat $GITHUB_WORKSPACE/pyproject.toml
+      #     echo -e "\033[1;33mPrepared version: v${{ steps.bump.outputs.version }}\033[0m"
+      #     git status --short
+      #     git --no-pager log --oneline -1
+      #     echo -e "\033[1;33mCHANGELOG.md content:\033[0m"
+      #     cat $GITHUB_WORKSPACE/CHANGELOG.md
+
+
+      - name: "👀 Preview release PR details"
+        run: |
+          echo -e "\033[1;32mRelease branch to be created: ${{ steps.bump.outputs.branch }}\033[0m"
+          echo -e "\033[1;32mRelease PR title: ${{ steps.bump.outputs.title }}\033[0m"
+          echo -e "\033[1;32mRelease version: ${{ steps.bump.outputs.version }}\033[0m"
+
+      - name: "📋 Add info to job summary"
+        run: |
+          {
+            echo "## Release PR Preview"
+            echo "- **Version:** v${{ steps.bump.outputs.version }}"
+            echo "- **Branch:** ${{ steps.bump.outputs.branch }}"
+            echo "- **PR Title:** ${{ steps.bump.outputs.title }}"
+            echo ""
+            echo "### Changelog Diff"
+            echo '```diff'
+            git --no-pager diff HEAD~1 HEAD -- ./CHANGELOG.md
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "🧪 Stop after preview (dry run)"
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          echo "Dry run requested. Stopping before branch creation."
+          exit 0
+
+      - name: "🔍 Check whether release branch already exists"
+        if: ${{ inputs.dry_run == false }}
+        id: branch_exists
+        run: |
+          if git ls-remote --exit-code --heads origin "${{ steps.bump.outputs.branch }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "❌ Fail if release branch already exists"
+        if: ${{ inputs.dry_run == false && steps.branch_exists.outputs.exists == 'true' }}
+        run: |
+          echo "Release branch already exists: ${{ steps.bump.outputs.branch }}"
+          echo "Delete it or merge the related PR before creating a new release branch."
+          exit 1
+
+      - name: "🌿 Create release branch"
+        if: ${{ inputs.dry_run == false && steps.branch_exists.outputs.exists == 'false' }}
+        run: |
+          git checkout -b "${{ steps.bump.outputs.branch }}"
+
+      - name: "🚀 Push release branch"
+        if: ${{ inputs.dry_run == false && steps.branch_exists.outputs.exists == 'false' }}
+        run: |
+          git push --set-upstream origin "${{ steps.bump.outputs.branch }}"
+
+      - name: "📬 Create release PR"
+        if: ${{ inputs.dry_run == false && steps.branch_exists.outputs.exists == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LABEL_ARGS=()
+          if gh label list --limit 200 --json name --jq '.[].name' | grep -Fxq "release"; then
+            LABEL_ARGS+=(--label release)
+          else
+            echo "::error title=Missing release label::Label 'release' not found. Create it before running this workflow."
+            exit 1
+          fi
+
+          SUBMITTED_PR_URL=$(gh pr create \
+            --base main \
+            --head "${{ steps.bump.outputs.branch }}" \
+            --title "${{ steps.bump.outputs.title }}" \
+            "${LABEL_ARGS[@]}" \
+            --body "$(cat <<EOF
+          This PR prepares release **v${{ steps.bump.outputs.version }}**.
+
+          Generated by GitHub Actions using \`commit-and-tag-version\`.
+
+          Includes:
+          - version bump \`pyproject.toml\`
+          - \`CHANGELOG.md\` update
+
+          After merge, the publish workflow will:
+          - create tag \`v${{ steps.bump.outputs.version }}\`
+          - create the GitHub Release
+          EOF
+          )")
+
+          SUBMITTED_PR_NUMBER="${SUBMITTED_PR_URL##*/}"
+          echo "Submitted release PR #$SUBMITTED_PR_NUMBER: $SUBMITTED_PR_URL"
+
+          # Find all open PRs, skip current, and add "invalidated-by-release" label
+          gh pr list --state open --base main --json number --jq '.[] | .number' | while read -r pr_number; do
+            if [ "$pr_number" -ne "$SUBMITTED_PR_NUMBER" ]; then
+              echo "Labeling PR #$pr_number as invalid"
+              gh pr edit "$pr_number" --add-label "invalidated-by-release"
+            fi
+          done          
+
+
+          
+      # - name: "🏷️ Add Invalid Label to Competitors"
+      #   env:
+      #     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      #   run: |
+      #     CURRENT_PR=${{ github.event.pull_request.number }}
+          
+      #     # Find all open PRs, skip current, and add label
+      #     gh pr list --state open --base main --json number --jq '.[] | .number' | while read pr_number; do
+      #       if [ "$pr_number" -ne "$CURRENT_PR" ]; then
+      #         echo "Labeling PR #$pr_number as invalid"
+      #         gh pr edit $pr_number --add-label "invalidated-by-release"
+      #       fi
+      #     done          
